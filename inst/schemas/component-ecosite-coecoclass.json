@@ -1,0 +1,70 @@
+{
+  "snapshot_id": "component-ecosite-coecoclass",
+  "fiscal_year": 2026,
+  "data_structure": {
+    "columns": [
+      {
+        "name": "mukey",
+        "type": "integer"
+      },
+      {
+        "name": "areasymbol",
+        "type": "character"
+      },
+      {
+        "name": "lkey",
+        "type": "integer"
+      },
+      {
+        "name": "muname",
+        "type": "character"
+      },
+      {
+        "name": "cokey",
+        "type": "integer"
+      },
+      {
+        "name": "coecoclasskey",
+        "type": "integer"
+      },
+      {
+        "name": "comppct_r",
+        "type": "integer"
+      },
+      {
+        "name": "majcompflag",
+        "type": "character"
+      },
+      {
+        "name": "compname",
+        "type": "character"
+      },
+      {
+        "name": "localphase",
+        "type": "character"
+      },
+      {
+        "name": "compkind",
+        "type": "character"
+      },
+      {
+        "name": "ecoclassid",
+        "type": "character"
+      },
+      {
+        "name": "ecoclassname",
+        "type": "character"
+      },
+      {
+        "name": "ecoclasstypename",
+        "type": "character"
+      },
+      {
+        "name": "ecoclassref",
+        "type": "character"
+      }
+    ]
+  },
+  "source": "USDA Soil Data Access",
+  "file_naming": "component-ecosite-coecoclass-FY{year}.csv"
+}
