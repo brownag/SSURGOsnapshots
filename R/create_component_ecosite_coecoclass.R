@@ -10,55 +10,64 @@
 create_component_ecosite_coecoclass <- function(
   fy = fiscal_year_from_date(),
   force = FALSE,
-  repo = "brownag/SSURGOsnapshots"
+  repo = "brownag/SSURGOsnapshots",
+  areasymbols = NULL,
+  batch_size = 20
 ) {
   snapshot_id <- "component-ecosite-coecoclass"
 
   # Fetch data from SDA
   message("Querying SDA for component ecological site correlations (method='none')")
 
-  # get_SDA_coecoclass requires mukeys, areasymbols, or WHERE. Prefer sampling areasymbols
-  # from sacatalog (survey area catalog) to stay within SDA limits and avoid very large pulls.
-  sample_areas <- tryCatch({
-    res <- soilDB::SDA_query("SELECT TOP 5 areasymbol FROM sacatalog")
-    if (is.data.frame(res) && ncol(res) >= 1) {
-      unique(as.character(res[[1]]))
-    } else {
-      NULL
-    }
-  }, error = function(e) {
-    message('Warning: could not sample areasymbols: ', e$message)
-    NULL
-  })
-
-  if (!is.null(sample_areas) && length(sample_areas) > 0) {
-    message('Sampling areasymbols: ', paste(head(sample_areas, 5), collapse = ', '))
-    dat <- soilDB::get_SDA_coecoclass(areasymbols = sample_areas, method = "none")
-  } else {
-    # Fallback: sample mukeys if areasymbol sampling fails
-    sample_mukeys <- tryCatch({
-      res <- soilDB::SDA_query("SELECT TOP 5 mukey FROM mapunit")
-      if (is.data.frame(res) && "mukey" %in% names(res)) {
-        unique(as.character(res$mukey))
-      } else if (is.data.frame(res) && ncol(res) >= 1) {
-        unique(as.character(res[[1]]))
-      } else {
-        NULL
-      }
-    }, error = function(e) {
-      message('Warning: could not sample mukeys: ', e$message)
-      NULL
+  # If the caller provided specific areasymbols, use them. Otherwise, fetch all areasymbols
+  if (is.null(areasymbols)) {
+    message('Retrieving list of areasymbols from sacatalog...')
+    areas_res <- tryCatch({ soilDB::SDA_query('SELECT areasymbol FROM sacatalog') }, error = function(e) {
+      stop('Failed to retrieve areasymbols from sacatalog: ', e$message)
     })
+    if (!is.data.frame(areas_res) || nrow(areas_res) == 0) {
+      stop('No areasymbols found in sacatalog')
+    }
+    areasymbols <- unique(as.character(areas_res[[1]]))
+  }
 
-    if (!is.null(sample_mukeys) && length(sample_mukeys) > 0) {
-      message('Sampling mukeys: ', paste(head(sample_mukeys, 5), collapse = ', '))
-      dat <- soilDB::get_SDA_coecoclass(mukeys = sample_mukeys, method = "none")
+  # Batch over areasymbols to avoid very large single queries and to respect SDA limits
+  areasymbols <- unique(as.character(areasymbols))
+  batches <- split(areasymbols, ceiling(seq_along(areasymbols) / batch_size))
+
+  out_list <- list()
+  for (i in seq_along(batches)) {
+    batch <- batches[[i]]
+    message(sprintf('Fetching batch %d/%d (n=%d areasymbols)', i, length(batches), length(batch)))
+    # Try fetching this batch; on error, retry with half-sized batches to be resilient
+    attempt_fetch <- function(b) {
+      tryCatch({
+        soilDB::get_SDA_coecoclass(areasymbols = b, method = 'none')
+      }, error = function(e) {
+        message('Batch fetch failed: ', e$message)
+        NULL
+      })
+    }
+    dat_batch <- attempt_fetch(batch)
+    if (is.null(dat_batch) && length(batch) > 1) {
+      # Retry with smaller sub-batches
+      sub_batches <- split(batch, ceiling(seq_along(batch) / max(1, floor(length(batch)/2))))
+      for (sb in sub_batches) {
+        message('Retrying with sub-batch size ', length(sb))
+        sb_dat <- attempt_fetch(sb)
+        if (!is.null(sb_dat)) out_list[[length(out_list) + 1]] <- sb_dat
+      }
+    } else if (!is.null(dat_batch)) {
+      out_list[[length(out_list) + 1]] <- dat_batch
     } else {
-      # As a last resort, attempt a broad call but warn the user
-      message('No sample areas or mukeys found — attempting get_SDA_coecoclass without selection, may fail')
-      dat <- soilDB::get_SDA_coecoclass(method = "none")
+      message('Skipping batch ', i, ' due to repeated failures')
     }
   }
+
+  if (length(out_list) == 0) stop('No data fetched from SDA')
+
+  # Combine results, ensuring consistent column set
+  dat <- do.call(rbind, lapply(out_list, function(x) { x[] <- lapply(x, function(y) if(is.factor(y)) as.character(y) else y); x }))
 
   # Ensure consistent types: no factors, all character where appropriate
   dat[] <- lapply(dat, function(x) {
