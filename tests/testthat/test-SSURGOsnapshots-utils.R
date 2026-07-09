@@ -17,6 +17,7 @@ test_that("get_nationalmusym_lookup works", {
     skip("gh package not available")
   }
   
+  if (!requireNamespace('mockery', quietly = TRUE)) skip('mockery package not available')
   # Mock download_snapshot_asset to return sample data
   sample_data <- data.frame(
     mukey = 1:3,
@@ -43,6 +44,7 @@ test_that("download_snapshot_asset caching works", {
     skip("gh package not available")
   }
   
+  if (!requireNamespace('mockery', quietly = TRUE)) skip('mockery package not available')
   # Mock gh::gh to return a fake release
   fake_release <- list(
     list(

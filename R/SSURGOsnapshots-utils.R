@@ -86,3 +86,53 @@ fiscal_year_from_date <- function(
   }
   fy
 }
+
+#' Fetch coecoclass data in batches by areasymbol
+#'
+#' Helper to iterate over a vector of areasymbols in batches and call
+#' soilDB::get_SDA_coecoclass for each batch, combining results robustly.
+#'
+#' @param areasymbols Character vector of areasymbols.
+#' @param batch_size Integer. Number of areasymbols per batch.
+#' @return data.frame Combined results from get_SDA_coecoclass calls.
+#' @keywords internal
+fetch_coecoclass_batches <- function(areasymbols, batch_size = 20) {
+  if (length(areasymbols) == 0) stop('No areasymbols provided')
+  areasymbols <- unique(as.character(areasymbols))
+  batches <- split(areasymbols, ceiling(seq_along(areasymbols) / batch_size))
+  out_list <- list()
+
+  attempt_fetch <- function(b) {
+    tryCatch({
+      soilDB::get_SDA_coecoclass(areasymbols = b, method = 'none')
+    }, error = function(e) {
+      message('Batch fetch failed: ', e$message)
+      NULL
+    })
+  }
+
+  for (i in seq_along(batches)) {
+    batch <- batches[[i]]
+    message(sprintf('Fetching batch %d/%d (n=%d areasymbols)', i, length(batches), length(batch)))
+    dat_batch <- attempt_fetch(batch)
+    if (is.null(dat_batch) && length(batch) > 1) {
+      # Retry with smaller sub-batches
+      sub_batches <- split(batch, ceiling(seq_along(batch) / max(1, floor(length(batch)/2))))
+      for (sb in sub_batches) {
+        message('Retrying with sub-batch size ', length(sb))
+        sb_dat <- attempt_fetch(sb)
+        if (!is.null(sb_dat)) out_list[[length(out_list) + 1]] <- sb_dat
+      }
+    } else if (!is.null(dat_batch)) {
+      out_list[[length(out_list) + 1]] <- dat_batch
+    } else {
+      message('Skipping batch ', i, ' due to repeated failures')
+    }
+  }
+
+  if (length(out_list) == 0) stop('No data fetched from SDA')
+  # Combine and coerce factors once
+  combined <- do.call(rbind, out_list)
+  combined[] <- lapply(combined, function(x) if (is.factor(x)) as.character(x) else x)
+  combined
+}

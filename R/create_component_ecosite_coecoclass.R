@@ -5,6 +5,8 @@
 #' @param fy Numeric. Fiscal year. Default: SSURGOsnapshots::fiscal_year_from_date().
 #' @param force Logical. Force regeneration even if artifact exists. Default: FALSE.
 #' @param repo Character. GitHub repository for download helpers. Default: "brownag/SSURGOsnapshots".
+#' @param areasymbols Character vector. Optional specific areasymbols to fetch; default NULL fetches all areasymbols from sacatalog.
+#' @param batch_size Integer. Batch size for areasymbol batching. Default: 20.
 #' @return Data frame invisibly with the fetched data.
 #' @export
 create_component_ecosite_coecoclass <- function(
@@ -16,7 +18,7 @@ create_component_ecosite_coecoclass <- function(
 ) {
   snapshot_id <- "component-ecosite-coecoclass"
 
-  # Fetch data from SDA
+  #' Fetch data from SDA
   message("Querying SDA for component ecological site correlations (method='none')")
 
   # If the caller provided specific areasymbols, use them. Otherwise, fetch all areasymbols
@@ -31,60 +33,30 @@ create_component_ecosite_coecoclass <- function(
     areasymbols <- unique(as.character(areas_res[[1]]))
   }
 
-  # Batch over areasymbols to avoid very large single queries and to respect SDA limits
-  areasymbols <- unique(as.character(areasymbols))
-  batches <- split(areasymbols, ceiling(seq_along(areasymbols) / batch_size))
+  # Use helper to fetch in batches (keeps create_ focused and testable)
+  dat <- fetch_coecoclass_batches(areasymbols = areasymbols, batch_size = batch_size)
 
-  out_list <- list()
-  for (i in seq_along(batches)) {
-    batch <- batches[[i]]
-    message(sprintf('Fetching batch %d/%d (n=%d areasymbols)', i, length(batches), length(batch)))
-    # Try fetching this batch; on error, retry with half-sized batches to be resilient
-    attempt_fetch <- function(b) {
-      tryCatch({
-        soilDB::get_SDA_coecoclass(areasymbols = b, method = 'none')
-      }, error = function(e) {
-        message('Batch fetch failed: ', e$message)
-        NULL
-      })
-    }
-    dat_batch <- attempt_fetch(batch)
-    if (is.null(dat_batch) && length(batch) > 1) {
-      # Retry with smaller sub-batches
-      sub_batches <- split(batch, ceiling(seq_along(batch) / max(1, floor(length(batch)/2))))
-      for (sb in sub_batches) {
-        message('Retrying with sub-batch size ', length(sb))
-        sb_dat <- attempt_fetch(sb)
-        if (!is.null(sb_dat)) out_list[[length(out_list) + 1]] <- sb_dat
-      }
-    } else if (!is.null(dat_batch)) {
-      out_list[[length(out_list) + 1]] <- dat_batch
-    } else {
-      message('Skipping batch ', i, ' due to repeated failures')
-    }
-  }
-
-  if (length(out_list) == 0) stop('No data fetched from SDA')
-
-  # Combine results, ensuring consistent column set
-  dat <- do.call(rbind, lapply(out_list, function(x) { x[] <- lapply(x, function(y) if(is.factor(y)) as.character(y) else y); x }))
-
-  # Ensure consistent types: no factors, all character where appropriate
-  dat[] <- lapply(dat, function(x) {
-    if (is.factor(x)) x <- as.character(x)
-    x
-  })
+  # Normalize types once: convert factors to character
+  dat[] <- lapply(dat, function(x) if (is.factor(x)) as.character(x) else x)
 
   # Create artifacts dir
   dir.create("artifacts", showWarnings = FALSE)
 
-  # Write CSV artifact
-  csv_path <- file.path("artifacts", sprintf("%s-FY%s.csv", snapshot_id, fy))
-  write.csv(dat, csv_path, row.names = FALSE, quote = FALSE)
-
   # Generate draft schema based on the fetched data
   message("Generating draft schema: inst/schemas/", snapshot_id, ".json")
   generate_draft_schema(dat, snapshot_id, fy)
+
+  # Validate against the generated schema (use installed package schema when available)
+  schema_file <- system.file("schemas", paste0(snapshot_id, ".json"), package = "SSURGOsnapshots")
+  if (schema_file == "") {
+    schema_file <- file.path('inst', 'schemas', paste0(snapshot_id, '.json'))
+  }
+  schema <- jsonlite::fromJSON(paste(readLines(schema_file, warn = FALSE), collapse = "\n"), simplifyVector = TRUE)
+  validate_snapshot_data(dat, schema)
+
+  # Write CSV artifact with documented '-lookup' suffix
+  csv_path <- file.path("artifacts", sprintf("%s-lookup-FY%s.csv", snapshot_id, fy))
+  write.csv(dat, csv_path, row.names = FALSE, quote = FALSE)
 
   # Write metadata to artifacts. generate_snapshot_metadata() expects an installed package schema
   # via system.file(); if that's not available (dev mode), read the just-written schema file directly.
@@ -97,7 +69,7 @@ create_component_ecosite_coecoclass <- function(
     list(
       snapshot = schema,
       fiscal_year = fy,
-      file_name = sprintf('%s-FY%s.csv', snapshot_id, fy),
+      file_name = sprintf('%s-lookup-FY%s.csv', snapshot_id, fy),
       generated_at = Sys.time()
     )
   })

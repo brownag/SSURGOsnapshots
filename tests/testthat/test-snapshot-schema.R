@@ -19,6 +19,7 @@ test_that("validate_snapshot_data works", {
 test_that("generate_draft_schema works", {
   data <- data.frame(col1 = 1:3, col2 = c("a", "b", "c"))
   
+  if (!requireNamespace('mockery', quietly = TRUE)) skip('mockery package not available')
   # Mock the write to avoid file system issues
   temp_file <- tempfile(fileext = ".json")
   mockery::stub(generate_draft_schema, "jsonlite::write_json", function(x, path, ...) {
@@ -45,6 +46,7 @@ test_that("generate_snapshot_metadata works", {
   jsonlite::write_json(schema_content, temp_schema)
   on.exit(unlink(temp_schema))
   
+  if (!requireNamespace('mockery', quietly = TRUE)) skip('mockery package not available')
   mockery::stub(generate_snapshot_metadata, "system.file", temp_schema)
   
   metadata <- generate_snapshot_metadata("test", 2026)
